@@ -61,3 +61,34 @@ def test_money_parse():
     assert parse_money("3", 90, 12000)[0] == 3_000_000
     assert parse_money("abc", 90, 12000) is None
     assert parse_money("5 бананов", 90, 12000) is None
+
+
+def test_even_mult_1_6():
+    from app.games import dice, tgdice
+    edge = 1 - 1.6 / 2                       # икс 1.6 на шансе 50% => комиссия 20%
+    assert abs(dice.payout_mult(edge) - 1.6) < 1e-9
+    assert abs(tgdice.cube_mult("lt", edge) - 1.6) < 1e-9
+    for opt in tgdice.CUBE_SETS:
+        p = len(tgdice.CUBE_SETS[opt]) / 6
+        assert abs(p * tgdice.cube_mult(opt, edge) - 1.6 / 2) < 1e-9     # RTP 80%
+    for side in ("goal", "miss"):
+        assert abs(tgdice.football_prob(side) * tgdice.football_mult(side, edge) - 0.8) < 1e-9
+
+
+def test_all_telegram_games_rtp():
+    from app.games import tgdice
+    e = 0.2
+    for game in ("football", "basket", "cube", "bowling", "darts"):
+        choices = ("goal", "miss") if game in ("football", "basket") else tuple(tgdice.CUBE_SETS)
+        for ch in choices:
+            assert abs(tgdice.prob(game, ch) * tgdice.mult(game, ch, e) - (1 - e)) < 1e-9
+    assert tgdice.valid_choice("slots", "spin") and not tgdice.valid_choice("cube", "goal")
+
+
+def test_slots_table():
+    from app.games import tgdice
+    assert tgdice.slots_mult(64) == 25 and tgdice.slots_mult(1) == 8
+    assert tgdice.slots_mult(22) == 5 and tgdice.slots_mult(43) == 5
+    assert sum(1 for v in range(1, 65) if tgdice.slots_mult(v) >= 5) == 4      # 4 тройки из 64
+    assert abs(tgdice.slots_rtp() - 52 / 64) < 1e-9                           # RTP 81.25%
+    assert sum(1 for v in range(1, 65) if tgdice.slots_mult(v) == 1) == 9     # ровно две семёрки

@@ -1,6 +1,6 @@
 """Crypto Pay API (@CryptoBot). Только приём платежей: автовыплат (transfer) нет, выводы вручную."""
 import aiohttp
-from app.core import config
+from app.core import config, settings
 
 BASE = "https://testnet-pay.crypt.bot/api" if config.CRYPTOPAY_TESTNET else "https://pay.crypt.bot/api"
 
@@ -16,7 +16,7 @@ async def _call(method: str, **params):
 
 
 async def create_invoice(amount_micro: int):
-    r = await _call("createInvoice", asset="USDT", amount=f"{amount_micro / config.GRAM_RATE / 1e6:.2f}",
+    r = await _call("createInvoice", asset="USDT", amount=f"{amount_micro / float(settings.get("gram_rate")) / 1e6:.2f}",
                     description="Пополнение баланса", expires_in=3600)
     return str(r["invoice_id"]), r["bot_invoice_url"]
 

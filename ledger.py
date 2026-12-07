@@ -148,3 +148,35 @@ async def finalize_deposit(dep_id: int, allowed: tuple = ("pending",)):
 async def wager_left(uid: int) -> int:
     async with db.pool.acquire() as c:
         return await c.fetchval("SELECT wager_left FROM users WHERE id=$1", uid) or 0
+
+
+# ───────── сохранённая ставка и баны ─────────
+banned_users: set[int] = set()
+
+
+async def load_banned() -> None:
+    async with db.pool.acquire() as c:
+        banned_users.update(r["id"] for r in await c.fetch("SELECT id FROM users WHERE banned"))
+
+
+async def set_banned(uid: int, flag: bool) -> None:
+    async with db.pool.acquire() as c:
+        await c.execute("UPDATE users SET banned=$1 WHERE id=$2", flag, uid)
+    (banned_users.add if flag else banned_users.discard)(uid)
+
+
+def _clamp_bet(amt: int) -> int:
+    return min(max(amt, settings.get_int("min_bet")), settings.get_int("max_bet"))
+
+
+async def get_bet(uid: int) -> int:
+    async with db.pool.acquire() as c:
+        b = await c.fetchval("SELECT bet FROM users WHERE id=$1", uid)
+    return _clamp_bet(b or config.DEFAULT_BET)
+
+
+async def set_bet(uid: int, amt: int) -> int:
+    amt = _clamp_bet(amt)
+    async with db.pool.acquire() as c:
+        await c.execute("UPDATE users SET bet=$1 WHERE id=$2", amt, uid)
+    return amt

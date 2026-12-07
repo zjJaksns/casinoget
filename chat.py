@@ -1,6 +1,5 @@
-"""Игра в чатах. Достаточно написать «куб» или «футбол» (или краш / кости / мины): бот предложит ставку и исход
-кнопками, кнопки работают только у того, кто начал. Можно сразу с параметрами:
-«куб 1 чет», «футбол 1 гол», /crash 1, /mines 1 3, /dice 1 м.
+"""Игра в чатах. Достаточно написать название игры («куб», «футбол», «слоты», «краш»...): бот предложит ставку
+и исход кнопками, кнопки работают только у того, кто начал. Можно сразу с параметрами: «куб 1 чет», «футбол 1 гол», «слоты 1».
 Чтобы бот видел слова без слеша, в @BotFather: /setprivacy → Disable."""
 import html
 
@@ -10,41 +9,49 @@ from aiogram.types import CallbackQuery, Message, InlineKeyboardMarkup, InlineKe
 
 from app.core import config, ledger, settings
 from app.core.config import fmt, to_micro
-from app.games import tgdice, dice as dice_math
+from app.games import dice as dice_math
 from app.bot.handlers import emoji_games, games, menu, promo
 
 router = Router()
 
-ALIASES = {"краш": "crash", "кости": "dice", "мины": "mines", "футбол": "football", "куб": "cube",
+TG_GAMES = ("football", "basket", "cube", "bowling", "darts", "slots")
+GAME_CMDS = ("crash", "dice", "mines") + TG_GAMES
+ALIASES = {"краш": "crash", "кости": "dice", "мины": "mines", "футбол": "football", "баскетбол": "basket",
+           "куб": "cube", "боулинг": "bowling", "дартс": "darts", "слоты": "slots", "слот": "slots",
            "профиль": "profile", "баланс": "balance", "топ": "top"}
-GAME_CMDS = ("crash", "dice", "mines", "football", "cube")
-TITLE = {"crash": "🚀 Краш", "dice": "🎲 Кости", "mines": "💣 Мины", "football": "⚽ Футбол", "cube": "🎲 Куб"}
+TITLE = {"crash": "🚀 Краш", "dice": "🎯 Кости 50/50", "mines": "💣 Мины", **emoji_games.TITLE}
+WORD = {"crash": "краш", "dice": "кости", "mines": "мины", "football": "футбол", "basket": "баскетбол",
+        "cube": "куб", "bowling": "боулинг", "darts": "дартс", "slots": "слоты"}
 
-FB_SIDES = {"гол": "goal", "goal": "goal", "г": "goal", "мимо": "miss", "miss": "miss", "м": "miss"}
-CUBE_SIDES = {"м": "lt", "меньше": "lt", "lt": "lt", "б": "gt", "больше": "gt", "gt": "gt",
-              "чет": "even", "чёт": "even", "even": "even", "нечет": "odd", "нечёт": "odd", "odd": "odd"}
+GOAL_WORDS = {"гол": "goal", "goal": "goal", "г": "goal", "попал": "goal", "п": "goal",
+              "мимо": "miss", "miss": "miss", "м": "miss"}
+NUM_WORDS = {"м": "lt", "меньше": "lt", "lt": "lt", "б": "gt", "больше": "gt", "gt": "gt",
+             "чет": "even", "чёт": "even", "even": "even", "нечет": "odd", "нечёт": "odd", "odd": "odd",
+             "страйк": "n6", "яблочко": "n6"}
 DICE_SIDES = {"lt": "lt", "m": "lt", "м": "lt", "<": "lt", "меньше": "lt",
               "gt": "gt", "b": "gt", "б": "gt", ">": "gt", "больше": "gt"}
 
-HELP = ("📋 <b>Команды</b>\n"
-        "Достаточно написать название игры: <b>куб</b>, <b>футбол</b>, <b>краш</b>, <b>кости</b>, <b>мины</b>: "
-        "бот предложит ставку и исход кнопками.\n"
-        "Или сразу: «куб 1 чет», «футбол 1 гол», «краш 1», «мины 1 3», «кости 1 м».\n\n"
+HELP = ("📋 <b>Как играть в чате</b>\n"
+        "Просто напиши название игры: <b>куб</b>, <b>футбол</b>, <b>баскетбол</b>, <b>боулинг</b>, <b>дартс</b>, "
+        "<b>слоты</b>, <b>краш</b>, <b>кости</b>, <b>мины</b>, и бот предложит ставку и исход кнопками.\n"
+        "Или сразу: «куб 1 чет», «футбол 1 гол», «слоты 1», «краш 1», «мины 1 3», «кости 1 м».\n\n"
         "профиль · баланс · топ · /promo КОД · /referral\n"
         "Пополнение и вывод — в личке бота.")
 
 
 def _parse_choice(game: str, raw: str | None):
     """Возвращает (choice | None, ошибка_формата: bool)."""
+    if game == "slots":
+        return "spin", False
     if not raw:
         return None, False
     raw = raw.lower()
     if game == "dice":
         c = DICE_SIDES.get(raw)
-    elif game == "football":
-        c = FB_SIDES.get(raw)
-    elif game == "cube":
-        c = CUBE_SIDES.get(raw) or (f"n{raw}" if raw in list("123456") else None)
+    elif game in ("football", "basket"):
+        c = GOAL_WORDS.get(raw)
+    elif game in ("cube", "bowling", "darts"):
+        c = NUM_WORDS.get(raw) or (f"n{raw}" if raw in list("123456") else None)
     elif game == "mines":
         c = raw if raw in ("3", "5", "10") else None
     else:
@@ -59,28 +66,20 @@ def _header(name: str) -> str:
 
 def bet_kb(owner: int, game: str) -> InlineKeyboardMarkup:
     lo, hi = settings.get_int("min_bet"), settings.get_int("max_bet")
-    row = [B(text=fmt(a), callback_data=f"gm:{owner}:{game}:{a}") for a in config.BET_PRESETS if lo <= a <= hi]
-    return InlineKeyboardMarkup(inline_keyboard=[row])
+    btns = [B(text=f"🪙 {fmt(a)}", callback_data=f"gm:{owner}:{game}:{a}", style="primary")
+            for a in config.BET_PRESETS if lo <= a <= hi]
+    return InlineKeyboardMarkup(inline_keyboard=[btns[i:i + 3] for i in range(0, len(btns), 3)])
 
 
 def choice_kb(owner: int, game: str, amt: int) -> InlineKeyboardMarkup:
-    e = games.edge()
-
-    def b(text, choice):
-        return B(text=text, callback_data=f"gx:{owner}:{game}:{amt}:{choice}")
     if game == "dice":
-        m = dice_math.payout_mult(e)
-        rows = [[b(f"⬇️ Меньше 50 x{m:.2f}", "lt"), b(f"⬆️ Больше 50 x{m:.2f}", "gt")]]
+        m = dice_math.payout_mult(games.edge_even())
+        rows = [[B(text=f"⬇️ Меньше 50 · x{m:.2f}", callback_data=f"gx:{owner}:dice:{amt}:lt", style="primary"),
+                 B(text=f"⬆️ Больше 50 · x{m:.2f}", callback_data=f"gx:{owner}:dice:{amt}:gt", style="success")]]
     elif game == "mines":
-        rows = [[b(f"{n} 💣", str(n)) for n in (3, 5, 10)]]
-    elif game == "football":
-        rows = [[b(f"⚽ Гол x{tgdice.football_mult('goal', e):.2f}", "goal"),
-                 b(f"🧤 Мимо x{tgdice.football_mult('miss', e):.2f}", "miss")]]
+        rows = [[B(text=f"{n} 💣", callback_data=f"gx:{owner}:mines:{amt}:{n}") for n in (3, 5, 10)]]
     else:
-        m = tgdice.cube_mult("lt", e)
-        rows = [[b(f"⬇️ 1-3 x{m:.2f}", "lt"), b(f"⬆️ 4-6 x{m:.2f}", "gt")],
-                [b(f"Чёт x{m:.2f}", "even"), b(f"Нечёт x{m:.2f}", "odd")],
-                [b(str(i), f"n{i}") for i in range(1, 7)]]
+        rows = emoji_games.build_rows(game, lambda ch: f"gx:{owner}:{game}:{amt}:{ch}", amt)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -117,11 +116,13 @@ async def on_bet(c: CallbackQuery, bot: Bot):
     owner, amt = int(owner), int(amt)
     if c.from_user.id != owner:
         return await c.answer("Это не ваше меню. Напишите название игры сами.", show_alert=True)
-    if game not in GAME_CMDS or (err := games.bet_error(amt)):
-        return await c.answer(err if game in GAME_CMDS else "Ошибка", show_alert=True)
+    if game not in GAME_CMDS:
+        return await c.answer("Ошибка", show_alert=True)
+    if err := games.bet_error(amt):
+        return await c.answer(err, show_alert=True)
     name = c.from_user.full_name
-    if game == "crash":
-        if err := await run_game(bot, c.message, owner, name, game, amt, None, edit=True):
+    if game in ("crash", "slots"):                       # исход выбирать не нужно
+        if err := await run_game(bot, c.message, owner, name, game, amt, "spin" if game == "slots" else None, edit=True):
             return await c.answer(err, show_alert=True)
         return await c.answer()
     await c.message.edit_text(f"{_header(name)}{TITLE[game]} · ставка {fmt(amt)} {config.CUR}\nВыберите исход:",
@@ -150,7 +151,7 @@ async def dispatch(m: Message, bot: Bot, cmd: str, args: str):
     if cmd in GAME_CMDS:
         amt = to_micro(parts[0]) if parts else None
         if parts and not amt:
-            return await m.reply(f"Не понял ставку. Пример: «{TITLE[cmd].split()[1].lower()} 1»")
+            return await m.reply(f"Не понял ставку. Пример: «{WORD[cmd]} 1»")
         if not amt:                                           # просто «куб» → предложить ставку
             return await m.answer(f"{_header(name)}{TITLE[cmd]}\nВыберите ставку ({config.CUR}):",
                                   reply_markup=bet_kb(uid, cmd))
@@ -180,18 +181,18 @@ async def dispatch(m: Message, bot: Bot, cmd: str, args: str):
         await m.answer(HELP)
 
 
-@router.message(Command("dice", "crash", "mines", "football", "cube", "profile", "balance", "top", "referral",
-                        "promo", "commands", "help"))
+@router.message(Command("dice", "crash", "mines", "football", "basket", "cube", "bowling", "darts", "slots",
+                        "profile", "balance", "top", "referral", "promo", "commands", "help"))
 async def commands(m: Message, command: CommandObject, bot: Bot):
     await dispatch(m, bot, command.command, command.args or "")
 
 
-@router.message(Command("play"), F.chat.type != "private")      # в личке /play открывает меню игр (menu.py)
+@router.message(Command("play"), F.chat.type != "private")      # в личке /play открывает игровой центр (hub.py)
 async def play_in_group(m: Message):
     await m.answer(HELP)
 
 
-@router.message(F.text.regexp(r"(?i)^(краш|кости|мины|футбол|куб|профиль|баланс|топ)(\s|$)"))
+@router.message(F.text.regexp(r"(?i)^(краш|кости|мины|футбол|баскетбол|куб|боулинг|дартс|слоты|слот|профиль|баланс|топ)(\s|$)"))
 async def aliases(m: Message, bot: Bot):
     word, _, rest = m.text.partition(" ")
     cmd = ALIASES[word.lower()]

@@ -31,9 +31,10 @@ def _admin_kb(prefix: str, dep_id: int):
 # ───────── Пополнение: выбор способа ─────────
 async def _dep_menu(msg: Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [B(text="@CryptoBot", callback_data="dep:cryptobot"), B(text="🚀 @xRocket", callback_data="dep:xrocket")],
-        [B(text="🟠 @laveshka", callback_data="dep:laveshka"), B(text="⭐ Telegram Stars", callback_data="dep:stars")],
-        [B(text="₽ Рубли (через поддержку)", callback_data="dep:rub")]])
+        [B(text="⭐ Telegram Stars", callback_data="dep:stars", style="primary"),
+         B(text="🟠 Лавэшка", callback_data="dep:laveshka", style="success")],
+        [B(text="🚀 xRocket", callback_data="dep:xrocket"), B(text="💎 CryptoBot", callback_data="dep:cryptobot")],
+        [B(text="₽ Рубли через поддержку", callback_data="dep:rub")]])
     await msg.answer("💰 Выберите способ пополнения:", reply_markup=kb)
 
 
@@ -60,12 +61,14 @@ async def dep_choose(c: CallbackQuery):
 
 
 @router.message(Command("deposit"))
+@router.message(F.text == "💰 Пополнить")
 async def cmd_deposit(m: Message, bot: Bot):
     if not await _only_private(m, bot):
         await _dep_menu(m)
 
 
 @router.message(Command("withdraw"))
+@router.message(F.text == "💸 Вывести")
 async def cmd_withdraw(m: Message, bot: Bot, state: FSMContext):
     if not await _only_private(m, bot):
         if msg := await _wager_block(m.from_user.id):
@@ -122,7 +125,7 @@ async def dep_amount(m: Message, state: FSMContext):
             await c.execute("INSERT INTO deposits (provider, invoice_id, user_id, amount) VALUES ($1,$2,$3,$4)",
                             method, inv_id, uid, amt)
         await state.clear()
-        return await m.answer(f"Счёт на {fmt(amt)} {config.CUR} (к оплате {amt / config.GRAM_RATE / 1e6:.2f} USDT). После оплаты баланс пополнится автоматически.",
+        return await m.answer(f"Счёт на {fmt(amt)} {config.CUR} (к оплате {amt / float(settings.get("gram_rate")) / 1e6:.2f} USDT). После оплаты баланс пополнится автоматически.",
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=[[B(text="Оплатить", url=url)]]))
 
     if method == "laveshka" and lave.enabled():          # автоматически через API лавэшки
@@ -139,7 +142,7 @@ async def dep_amount(m: Message, state: FSMContext):
             await state.clear()
             return await m.answer("Лавэшка сейчас недоступна. Попробуйте другой способ или позже.")
         await state.clear()
-        return await m.answer(f"🟠 Счёт на {fmt(amt)} {config.CUR} (к оплате {amt / config.GRAM_RATE / 1e6:.2f} USD). "
+        return await m.answer(f"🟠 Счёт на {fmt(amt)} {config.CUR} (к оплате {amt / float(settings.get("gram_rate")) / 1e6:.2f} USD). "
                               "После оплаты баланс пополнится автоматически.",
                               reply_markup=InlineKeyboardMarkup(inline_keyboard=[[B(text="Оплатить в @laveshka", url=url)]]))
 

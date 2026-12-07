@@ -4,7 +4,7 @@
 import logging
 from decimal import Decimal
 
-from app.core import config, db, ledger
+from app.core import config, db, ledger, settings
 from app.core.config import fmt
 
 log = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ def _client():
 
 
 def _usd(amount_micro: int) -> str:
-    return f"{amount_micro / config.GRAM_RATE / 1e6:.2f}"
+    return f"{amount_micro / float(settings.get("gram_rate")) / 1e6:.2f}"
 
 
 async def create_invoice(amount_micro: int, order_id: str) -> str:

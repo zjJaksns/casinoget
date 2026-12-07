@@ -2,11 +2,15 @@
 import io
 import math
 import random
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-FONTS = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+_here = Path(__file__).resolve()
+FONTS = next((d / "assets" / "fonts" for d in (_here.parents[2], _here.parents[1])
+              if (d / "assets" / "fonts").is_dir()), _here.parents[2] / "assets" / "fonts")
+BRAND_DIR = FONTS.parent / "brand"
 
 BG0, BG1 = (7, 6, 13), (22, 9, 48)
 VIOLET, MAGENTA = (139, 92, 246), (236, 72, 153)
@@ -15,6 +19,7 @@ WHITE, MUTED = (246, 244, 255), (176, 166, 205)
 GREEN, RED = (74, 222, 128), (251, 113, 133)
 
 
+@lru_cache(maxsize=64)
 def font(weight: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONTS / f"Inter-{weight}.otf"), size)
 
@@ -47,7 +52,8 @@ def glow_blob(canvas, center, radius, color, alpha=150, blur=None):
     return Image.alpha_composite(canvas, layer)
 
 
-def background(size, seed=7):
+@lru_cache(maxsize=8)
+def _bg(size, seed):
     w, h = size
     img = vgrad(size, BG0, BG1)
     img = glow_blob(img, (int(w * 0.78), int(h * 0.25)), int(h * 0.45), VIOLET, 120)
@@ -62,6 +68,10 @@ def background(size, seed=7):
             d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, a))
     paint(img, draw)
     return img
+
+
+def background(size, seed=7):
+    return _bg(tuple(size), seed).copy()      # тяжёлый фон считается один раз
 
 
 def gradient_text(img, xy, text, fnt, c1, c2, anchor="la"):
@@ -102,6 +112,7 @@ def rounded(img, box, radius, fill, outline=None, width=2):
 
 
 # ───────────── эмблема ─────────────
+@lru_cache(maxsize=16)
 def emblem(size=800):
     S = size * 2
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))

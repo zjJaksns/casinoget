@@ -11,6 +11,9 @@ _cache = {
     "max_bet": str(config.MAX_BET),
     "house_edge": str(config.HOUSE_EDGE),
     "wager_mult": str(config.WAGER_MULT),
+    "mult_even": str(config.MULT_EVEN),
+    "gram_rate": str(config.GRAM_RATE),
+    "max_win": str(config.MAX_WIN),
     "star_rate": str(config.STAR_RATE),
     "rub_per_gram": str(config.RUB_PER_GRAM),
 }

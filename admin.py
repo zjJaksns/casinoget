@@ -1,7 +1,9 @@
+import asyncio
 import html
 import secrets
 
 from aiogram import Router, F, Bot
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -11,6 +13,7 @@ from app.core import config, db, ledger, settings
 from app.core.config import fmt, to_micro
 from app.core.money import parse_money
 from app.bot.state import crash_games
+from app.bot.ui import show
 
 router = Router()
 router.message.filter(F.from_user.id.in_(config.ADMIN_IDS))
@@ -24,12 +27,16 @@ class A(StatesGroup):
     promo_del = State()
     give_user = State()
     give_amount = State()
+    bc_text = State()
+    ban_user = State()
 
 
 ADMIN_KB = InlineKeyboardMarkup(inline_keyboard=[
-    [B(text="📊 Статистика", callback_data="adm:stats"), B(text="👤 Пользователь", callback_data="adm:user")],
-    [B(text="💸 Выплаты", callback_data="adm:pay"), B(text="🎟 Промокоды", callback_data="adm:promo")],
-    [B(text="📥 Заявки", callback_data="adm:reqs"), B(text="💰 Выдать баланс", callback_data="adm:give")]])
+    [B(text="📊 Статистика", callback_data="adm:stats", style="primary"), B(text="💱 Курсы", callback_data="adm:rates", style="success")],
+    [B(text="⚙️ Настройки", callback_data="adm:pay"), B(text="👤 Пользователь", callback_data="adm:user")],
+    [B(text="📥 Заявки", callback_data="adm:reqs", style="danger"), B(text="💰 Выдать баланс", callback_data="adm:give", style="success")],
+    [B(text="🎟 Промокоды", callback_data="adm:promo"), B(text="📢 Рассылка", callback_data="adm:bc")],
+    [B(text="🚫 Бан / разбан", callback_data="adm:ban")]])
 
 
 @router.message(Command("admin"))
@@ -37,24 +44,61 @@ async def admin(m: Message):
     await m.answer("🛠 <b>Админ-панель</b>", reply_markup=ADMIN_KB)
 
 
-# ───────── Статистика ─────────
-@router.callback_query(F.data == "adm:stats")
-async def stats(c: CallbackQuery):
-    async with db.pool.acquire() as conn:
-        r = await conn.fetchrow("""SELECT
-            (SELECT count(*) FROM users) users,
-            (SELECT COALESCE(sum(amount),0) FROM deposits WHERE status='paid') dep,
-            (SELECT COALESCE(sum(amount),0) FROM withdrawals WHERE status='paid') wd,
-            (SELECT COALESCE(sum(amount),0) FROM withdrawals WHERE status='pending') wd_pending,
-            (SELECT COALESCE(sum(bet),0) FROM rounds) bets,
-            (SELECT COALESCE(sum(payout),0) FROM rounds) payouts,
-            (SELECT COALESCE(sum(balance),0) FROM users) liability""")
-    await c.message.answer(
-        f"📊 <b>Статистика</b>\nПользователей: {r['users']}\nДепозиты: {fmt(r['dep'])}\n"
-        f"Выплачено: {fmt(r['wd'])}\nВ очереди на вывод: {fmt(r['wd_pending'])}\n"
-        f"Оборот: {fmt(r['bets'])}\nВыплаты игрокам: {fmt(r['payouts'])}\n"
-        f"Доход казино (GGR): <b>{fmt(r['bets'] - r['payouts'])}</b>\nБалансы игроков (долг): {fmt(r['liability'])}")
+@router.callback_query(F.data == "adm:home")
+async def admin_home(c: CallbackQuery):
     await c.answer()
+    await show(c, "🛠 <b>Админ-панель</b>", ADMIN_KB)
+
+
+# ───────── Статистика по периодам ─────────
+APERIODS = {"day": ("день", "1 day"), "week": ("неделя", "7 days"), "month": ("месяц", "30 days"), "all": ("всё время", None)}
+
+
+@router.callback_query(F.data.regexp(r"^adm:stats(:(day|week|month|all))?$"))
+async def stats(c: CallbackQuery):
+    await c.answer()
+    parts = c.data.split(":")
+    period = parts[2] if len(parts) > 2 else "all"
+    label, interval = APERIODS[period]
+    cond = f"AND created_at >= now() - interval '{interval}'" if interval else ""
+    async with db.pool.acquire() as conn:
+        r = await conn.fetchrow(f"""SELECT
+            (SELECT count(*) FROM users) users,
+            (SELECT count(*) FROM users WHERE true {cond}) new_users,
+            (SELECT COALESCE(sum(amount),0) FROM deposits WHERE status='paid' {cond}) dep,
+            (SELECT count(*) FROM deposits WHERE status='paid' {cond}) dep_n,
+            (SELECT COALESCE(sum(amount),0) FROM withdrawals WHERE status='paid' {cond}) wd,
+            (SELECT COALESCE(sum(amount),0) FROM withdrawals WHERE status='pending') wd_pending,
+            (SELECT COALESCE(sum(bet),0) FROM rounds WHERE true {cond}) bets,
+            (SELECT COALESCE(sum(payout),0) FROM rounds WHERE true {cond}) payouts,
+            (SELECT count(*) FROM rounds WHERE true {cond}) rounds,
+            (SELECT COALESCE(sum(balance),0) FROM users) liability""")
+    ggr = r["bets"] - r["payouts"]
+    text = (f"📊 <b>Статистика · {label}</b>\n\n"
+            f"👥 Пользователей: {r['users']} (новых {r['new_users']})\n"
+            f"💰 Депозиты: {fmt(r['dep'])} ({r['dep_n']} шт.)\n💸 Выплачено: {fmt(r['wd'])}\n"
+            f"⏳ В очереди на вывод: {fmt(r['wd_pending'])}\n\n"
+            f"🎮 Раундов: {r['rounds']} · оборот {fmt(r['bets'])}\nВыплаты игрокам: {fmt(r['payouts'])}\n"
+            f"📈 Доход казино (GGR): <b>{ggr / config.MICRO:+.2f} {config.CUR}</b>\n"
+            f"🏦 Балансы игроков (долг): {fmt(r['liability'])}")
+    row = [B(text=("● " if k == period else "") + v[0], callback_data=f"adm:stats:{k}") for k, v in APERIODS.items()]
+    await show(c, text, InlineKeyboardMarkup(inline_keyboard=[row, [B(text="← Админка", callback_data="adm:home")]]))
+
+
+# ───────── Курсы (меняются в панели и сразу работают везде) ─────────
+@router.callback_query(F.data == "adm:rates")
+async def rates(c: CallbackQuery):
+    await c.answer()
+    text = (f"💱 <b>Курсы</b>\n\n• 1 USDT = {float(settings.get('gram_rate')):g} {config.CUR}\n"
+            f"• 1 ⭐ = {settings.get_int('star_rate') / config.MICRO:g} {config.CUR}\n"
+            f"• 1 {config.CUR} = {float(settings.get('rub_per_gram')):g} ₽\n\n"
+            "Меняются сразу, перезапуск не нужен. Игроки видят их в Кассе.")
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [B(text="USDT → gram", callback_data="adm:set:gram_rate", style="primary")],
+        [B(text="⭐ → gram", callback_data="adm:set:star_rate", style="primary"),
+         B(text="₽ за 1 gram", callback_data="adm:set:rub_per_gram", style="primary")],
+        [B(text="← Админка", callback_data="adm:home")]])
+    await show(c, text, kb)
 
 
 # ───────── Настройки (всё меняется на лету, без перезапуска) ─────────
@@ -70,6 +114,9 @@ SETTINGS = {
     "star_rate": ("Курс: gram за 1 ⭐", "micro"),
     "rub_per_gram": ("Курс: ₽ за 1 gram", "float"),
     "wager_mult": ("Отыгрыш перед выводом ×", "float"),
+    "mult_even": ("Икс 50/50 (куб, кости, футбол)", "float"),
+    "gram_rate": ("Курс: gram за 1 USDT", "float"),
+    "max_win": ("Макс. выигрыш за ставку", "micro"),
 }
 
 
@@ -135,6 +182,8 @@ async def set_value(m: Message, state: FSMContext):
     elif SETTINGS[key][1] == "float":
         if num < 0 or (num == 0 and key != "wager_mult"):
             return await m.answer("Должно быть больше нуля (для отыгрыша 0 = выключить).")
+        if key == "mult_even" and not (1.0 <= num <= 1.98):
+            return await m.answer("Икс для игр 50/50 должен быть от 1.00 до 1.98.")
         val = num
     else:
         val = round(num * config.MICRO)
@@ -431,4 +480,99 @@ async def give_ok(c: CallbackQuery, state: FSMContext, bot: Bot):
         if not await ledger.debit(uid, gram, "admin_debit", f"by {admin}: {d['desc']}"):
             return await c.message.edit_text("У пользователя недостаточно средств.")
         await c.message.edit_text(f"✅ Списано {fmt(gram)} {config.CUR} у {uid}")
+    await c.answer()
+
+
+# ───────── Рассылка ─────────
+@router.callback_query(F.data == "adm:bc")
+async def bc_ask(c: CallbackQuery, state: FSMContext):
+    await state.set_state(A.bc_text)
+    await c.message.answer("📢 Отправьте текст рассылки одним сообщением (можно с форматированием). /cancel для отмены.")
+    await c.answer()
+
+
+@router.message(StateFilter(A.bc_text))
+async def bc_preview(m: Message, state: FSMContext):
+    text = m.html_text or m.text
+    if not text:
+        return await m.answer("Нужен текст.")
+    await state.update_data(text=text)
+    await state.set_state(None)
+    async with db.pool.acquire() as c:
+        n = await c.fetchval("SELECT count(*) FROM users WHERE NOT banned")
+    await m.answer(text)
+    await m.answer(f"Отправить это <b>{n}</b> пользователям?", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+        B(text="✅ Отправить", callback_data="bc:ok", style="success"), B(text="❌ Отмена", callback_data="bc:no")]]))
+
+
+@router.callback_query(F.data == "bc:no")
+async def bc_no(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.message.edit_text("Рассылка отменена.")
+    await c.answer()
+
+
+@router.callback_query(F.data == "bc:ok")
+async def bc_go(c: CallbackQuery, state: FSMContext, bot: Bot):
+    text = (await state.get_data()).get("text")
+    await state.clear()
+    if not text:
+        return await c.answer("Устарело, начните заново", show_alert=True)
+    await c.message.edit_text("📢 Рассылка запущена, пришлю отчёт.")
+    await c.answer()
+    asyncio.create_task(_broadcast(bot, c.message.chat.id, text))
+
+
+async def _broadcast(bot: Bot, admin_chat: int, text: str):
+    async with db.pool.acquire() as c:
+        ids = [r["id"] for r in await c.fetch("SELECT id FROM users WHERE NOT banned")]
+    ok = fail = 0
+    for uid in ids:
+        for attempt in range(2):
+            try:
+                await bot.send_message(uid, text)
+                ok += 1
+                break
+            except TelegramRetryAfter as e:
+                await asyncio.sleep(e.retry_after + 1)
+            except Exception:
+                fail += 1
+                break
+        else:
+            fail += 1
+        await asyncio.sleep(0.05)                # ~20 сообщений/сек, лимит Telegram 30
+    await bot.send_message(admin_chat, f"📢 Рассылка завершена: доставлено {ok}, не доставлено {fail}")
+
+
+# ───────── Бан / разбан ─────────
+@router.callback_query(F.data == "adm:ban")
+async def ban_ask(c: CallbackQuery, state: FSMContext):
+    await state.set_state(A.ban_user)
+    await c.message.answer("🚫 Введите ID или @username (или /cancel).")
+    await c.answer()
+
+
+@router.message(StateFilter(A.ban_user))
+async def ban_find(m: Message, state: FSMContext):
+    u = await _lookup(m.text or "")
+    if not u:
+        return await m.answer("Не найден. Ещё раз или /cancel.")
+    await state.clear()
+    banned = u["id"] in ledger.banned_users
+    un = f"@{u['username']}" if u["username"] else ""
+    await m.answer(f"👤 {html.escape(u['name'] or '')} {un} (<code>{u['id']}</code>)\nБаланс: {fmt(u['balance'])}\n"
+                   f"Статус: <b>{'🚫 забанен' if banned else '✅ активен'}</b>",
+                   reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                       B(text="✅ Разбанить" if banned else "🚫 Забанить", callback_data=f"ban:{u['id']}:{0 if banned else 1}",
+                         style="success" if banned else "danger")]]))
+
+
+@router.callback_query(F.data.regexp(r"^ban:\d+:[01]$"))
+async def ban_set(c: CallbackQuery):
+    _, uid, flag = c.data.split(":")
+    uid, flag = int(uid), flag == "1"
+    if flag and uid in config.ADMIN_IDS:
+        return await c.answer("Админа банить нельзя", show_alert=True)
+    await ledger.set_banned(uid, flag)
+    await c.message.edit_text(f"{'🚫 Забанен' if flag else '✅ Разбанен'}: <code>{uid}</code>")
     await c.answer()

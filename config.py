@@ -4,8 +4,10 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 CRYPTOPAY_TOKEN = os.getenv("CRYPTOPAY_TOKEN", "")
 CRYPTOPAY_TESTNET = os.getenv("CRYPTOPAY_TESTNET", "1") == "1"
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()}
+import re
+ADMIN_IDS = {int(x) for x in re.findall(r"\d+", os.getenv("ADMIN_IDS", ""))}
 HOUSE_EDGE = float(os.getenv("HOUSE_EDGE", "0.05"))
+MULT_EVEN = float(os.getenv("MULT_EVEN", "1.6"))     # икс в играх 50/50: куб, кости, футбол
 WAGER_MULT = float(os.getenv("WAGER_MULT", "1.7"))   # отыгрыш пополнений и бонусов перед выводом
 REF_BONUS = int(float(os.getenv("REF_BONUS", "0.07")) * 1_000_000)               # за обычного реферала
 REF_BONUS_PREMIUM = int(float(os.getenv("REF_BONUS_PREMIUM", "0.10")) * 1_000_000)  # за реферала с TG Premium
@@ -25,8 +27,10 @@ MICRO = 1_000_000          # 1 gram = 1_000_000 микро-единиц (всё 
 MIN_DEPOSIT = int(float(os.getenv("MIN_DEPOSIT", "0.1")) * MICRO)
 MIN_WITHDRAW = int(float(os.getenv("MIN_WITHDRAW", "2")) * MICRO)     # мин. вывод: 2 gram
 MIN_BET = int(float(os.getenv("MIN_BET", "0.1")) * MICRO)
+MAX_WIN = int(float(os.getenv("MAX_WIN", "1000")) * MICRO)          # потолок выигрыша за одну ставку
+DEFAULT_BET = int(float(os.getenv("DEFAULT_BET", "1")) * MICRO)
 MAX_BET = int(float(os.getenv("MAX_BET", "100")) * MICRO)
-BET_PRESETS = [100_000, 500_000, 1_000_000, 5_000_000]
+BET_PRESETS = [100_000, 500_000, 1_000_000, 5_000_000, 10_000_000, 25_000_000]
 
 
 def fmt(m: int) -> str:

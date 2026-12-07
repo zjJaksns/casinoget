@@ -5,7 +5,7 @@ import secrets
 
 import aiohttp
 
-from app.core import config
+from app.core import config, settings
 
 PAID = {"paid", "completed", "success", "succeeded", "finalized", "confirmed"}
 EXPIRED = {"expired", "cancelled", "canceled", "failed", "deleted"}
@@ -35,7 +35,7 @@ async def _req(method: str, path: str, json=None, params=None):
 
 async def create_invoice(amount_micro: int):
     """Возвращает (invoice_id для опроса, ссылка на оплату). Сумма в gram переводится в USDT по GRAM_RATE."""
-    usdt = f"{amount_micro / config.GRAM_RATE / 1e6:.2f}"
+    usdt = f"{amount_micro / float(settings.get("gram_rate")) / 1e6:.2f}"
     if _current():
         cid = "lg" + secrets.token_hex(8)
         d = await _req("POST", "/api/v1/invoices", json={

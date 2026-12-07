@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS users (
     is_premium BOOLEAN NOT NULL DEFAULT FALSE,
     demo_mode BOOLEAN NOT NULL DEFAULT FALSE,
     wager_left BIGINT NOT NULL DEFAULT 0,
+    bet BIGINT NOT NULL DEFAULT 1000000,
+    banned BOOLEAN NOT NULL DEFAULT FALSE,
     demo_balance BIGINT NOT NULL DEFAULT 1000000000 CHECK (demo_balance >= 0),
     server_seed TEXT NOT NULL,
     client_seed TEXT NOT NULL,
@@ -88,6 +90,8 @@ async def init() -> None:
     async with pool.acquire() as c:
         await c.execute(SCHEMA)
         await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_premium BOOLEAN NOT NULL DEFAULT FALSE")
+        await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS bet BIGINT NOT NULL DEFAULT 1000000")
+        await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT FALSE")
         await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS wager_left BIGINT NOT NULL DEFAULT 0")
         await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS demo_mode BOOLEAN NOT NULL DEFAULT FALSE")
         await c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS demo_balance BIGINT NOT NULL DEFAULT 1000000000")
